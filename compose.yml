@@ -38,6 +38,8 @@ services:
       CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-300}
       JOB_RESULT_TTL_SECONDS: ${JOB_RESULT_TTL_SECONDS:-600}
       RESULT_MAX_ENTRIES: ${RESULT_MAX_ENTRIES:-500}
+      GLOBAL_SHOPPING_LOCAL: ${GLOBAL_SHOPPING_LOCAL:-false}
+      GLOBAL_SHOPPING_DEV_HOST: ${GLOBAL_SHOPPING_DEV_HOST:-}
     volumes:
       - ./public:/var/www/html/public:ro
       - ./src:/var/www/html/src:ro

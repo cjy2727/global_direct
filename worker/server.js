@@ -12,7 +12,9 @@ const MAX_BODY = 16 * 1024;
 const settings = new SettingsStore();
 const config = settings.current();
 const ai = new AiService(config);
-const analyze = createAnalyzer({ chromium, ai });
+// Development only: lets the company-network widget check apply (see .env.example).
+const analyze = createAnalyzer({ chromium, ai, globalShoppingLocal: process.env.GLOBAL_SHOPPING_LOCAL === 'true',
+    globalShoppingDevHost: process.env.GLOBAL_SHOPPING_DEV_HOST || '' });
 const jobs = new JobManager(config, analyze, () => settings.current());
 const admin = createAdminServer({ settings, jobs, ai, origin: process.env.ADMIN_PUBLIC_ORIGIN || 'http://localhost:8080', onSettingsChanged: () => jobs.drain() });
 admin.listen(3001, '127.0.0.1');

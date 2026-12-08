@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { chromium } from 'playwright';
-import { watchShoppingResponses, readShoppingProduct, normalizeShoppingProduct } from '../global-shopping.js';
+import { watchShoppingResponses, readShoppingProduct, normalizeShoppingProduct, globalShoppingLocalUrl,
+  rewriteGlobalShoppingUrl, validGlobalShoppingDevHost } from '../global-shopping.js';
+
+// local=1 is added only to the production widget host over HTTPS, once.
+assert.equal(globalShoppingLocalUrl('https://app2.malltail.com/global_shopping/api.php?a=product&uid=1'),
+  'https://app2.malltail.com/global_shopping/api.php?a=product&uid=1&local=1');
+assert.equal(globalShoppingLocalUrl('https://app2.malltail.com/global_shopping/api.php?local=1'), null);
+assert.equal(globalShoppingLocalUrl('https://app.jycha.shiptao.kr/global_shopping/api.php'), null);
+assert.equal(globalShoppingLocalUrl('https://app2.malltail.com/other/path'), null);
+assert.equal(globalShoppingLocalUrl('http://app2.malltail.com/global_shopping/api.php'), null);
+
+// A configured development API host replaces only the production widget host.
+const widgetApi = 'https://app2.malltail.com/global_shopping/api.php?a=product&uid=1';
+assert.equal(rewriteGlobalShoppingUrl(widgetApi, { devHost: 'app.jycha.shiptao.kr' }), 'https://app.jycha.shiptao.kr/global_shopping/api.php?a=product&uid=1');
+assert.equal(rewriteGlobalShoppingUrl(widgetApi, { local: true, devHost: 'app.jycha.shiptao.kr' }), 'https://app.jycha.shiptao.kr/global_shopping/api.php?a=product&uid=1&local=1');
+assert.equal(rewriteGlobalShoppingUrl(widgetApi), null);
+assert.equal(rewriteGlobalShoppingUrl('https://shop.example.test/global_shopping/api.php', { devHost: 'app.jycha.shiptao.kr' }), null);
+assert.equal(validGlobalShoppingDevHost(''), '');
+assert.equal(validGlobalShoppingDevHost(' App.Jycha.Shiptao.kr '), 'app.jycha.shiptao.kr');
+for (const bad of ['evil.example.com', 'shiptao.kr.evil.com', 'app.jycha.shiptao.kr/path', 'https://app.jycha.shiptao.kr']) {
+  assert.throws(() => validGlobalShoppingDevHost(bad), /GLOBAL_SHOPPING_DEV_HOST/);
+}
 
 const url = 'https://shop.example.test/item';
 const product = { uid: '123', product_name: 'Fixture API product', sellprice: '46000', sell_accept: 'Y',
@@ -12,6 +33,9 @@ assert.equal(normalized.status, 'complete');
 assert.equal(normalized.contentAnalysis.status, 'none');
 assert.equal(normalized.price, 46000);
 assert.deepEqual(normalized.globalShopping.products, [product]);
+// Some platforms return the main image only as `image`.
+const imageOnly = { ...product, maximage: undefined, image: 'https://shop.example.test/main.jpg?1' };
+assert.deepEqual(normalizeShoppingProduct({ ...candidate, products: [imageOnly] }, url, url).images, ['https://shop.example.test/main.jpg?1']);
 assert.equal(normalizeShoppingProduct({ ...candidate, products: [{ ...product, options: { option: [{ opt_id: '1', opt_use: 'Y', opt_type: 'SELECT', opt_mix: 'Y', opt_value: 'red,blue' }] } }] }, url, url).optionAnalysis.status, 'partial');
 
 // Reject wrong endpoints, development hosts, malformed results and mismatched UID.
@@ -114,7 +138,8 @@ try {
       }
       if (requestUrl.pathname.endsWith('script-min.js')) {
         return route.fulfill({ contentType: 'application/javascript', body: `
-          window.__MT__ = { scriptHost:'app2.malltail.com', UID:'123', isRequestInProgress:false,
+          window.__MT__ = { scriptHost:'app2.malltail.com', cookieConsent:true, cart_id:'fixture-cart',
+            isCookieConsent:()=>true, UID:'123', isRequestInProgress:false,
             detectedUIDExtend(){},
             fetchProduct(){ return fetch('https://app2.malltail.com/global_shopping/api.php?a=product&uid=123&_=makeshop&page='+encodeURIComponent(location.href)).then(r=>r.json()); } };
         ` });

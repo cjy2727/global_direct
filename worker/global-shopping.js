@@ -22,14 +22,45 @@ const decodeProductContent = value => {
 /** Only the existing production widget's own product requests are observed. */
 const hostList = ['app.malltail.com', 'app2.malltail.com'];
 const hosts = new Set(hostList);
-export function watchShoppingResponses(page) {
+
+/**
+ * Development only: the widget API treats the company network as internal only when local=1 is sent
+ * (__isLocal). Mark the production widget's own requests; other hosts and paths are never changed.
+ */
+export function globalShoppingLocalUrl(raw) {
+  return rewriteGlobalShoppingUrl(raw, { local: true });
+}
+
+/** Development API hosts are limited to the company dev domain. */
+export function validGlobalShoppingDevHost(value) {
+  const host = String(value || '').trim().toLowerCase();
+  if (!host) return '';
+  if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+shiptao\.kr$/.test(host)) throw new Error('Invalid setting: GLOBAL_SHOPPING_DEV_HOST');
+  return host;
+}
+
+/**
+ * Development only: send the production widget's own requests to a development API host and/or
+ * add local=1. Returns null when the request is not a widget request or nothing changes.
+ */
+export function rewriteGlobalShoppingUrl(raw, { local = false, devHost = '' } = {}) {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || !hosts.has(url.hostname) || !url.pathname.startsWith('/global_shopping/')) return null;
+    let changed = false;
+    if (devHost) { url.hostname = devHost; changed = true; }
+    if (local && url.searchParams.get('local') !== '1') { url.searchParams.set('local', '1'); changed = true; }
+    return changed ? url.href : null;
+  } catch { return null; }
+}
+export function watchShoppingResponses(page, { devHost = '' } = {}) {
   const candidates = [];
   const pending = new Set();
   const requests = new Map();
   let disposed = false;
   const key = (uid, action = 'product') => `${action}:${uid}`;
   const productUrl = raw => {
-    try { const url = new URL(raw); return hosts.has(url.hostname) && url.pathname === '/global_shopping/api.php'
+    try { const url = new URL(raw); return (hosts.has(url.hostname) || !!devHost && url.hostname === devHost) && url.pathname === '/global_shopping/api.php'
       && ['product', 'product.addition'].includes(url.searchParams.get('a')) ? url : null; } catch { return null; }
   };
   const requestListener = request => {
@@ -251,7 +282,9 @@ export function normalizeShoppingProduct(candidate, sourceUrl, finalUrl) {
   });
   const additionTitle = p.opt_type === 'addition' ? groups.map(group => group.name).filter(Boolean).join(' / ') : '';
   return { title: additionTitle || p.product_name, price, currency: 'KRW', additionalProducts,
-    images: [...new Set([p.maximage, p.minimage, p.tinyimage].filter(Boolean).map(absolute).filter(Boolean))],
+    // Some platforms return the main image only as `image` (string or list).
+    images: [...new Set([p.maximage, p.minimage, p.tinyimage, ...[].concat(p.image ?? [])]
+      .filter(value => typeof value === 'string' && value).map(absolute).filter(Boolean))],
     description: '', content: { blocks: [] },
     // Preserve the exact API detail HTML and all stock/basic-option data for callers.
     productContent,

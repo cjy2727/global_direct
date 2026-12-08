@@ -1,7 +1,7 @@
 import { assertPublicUrl } from './public-url.js';
 import { extractProductContent } from './product-content.js';
 import { collectOptions, waitForOptions, watchOptionResponses } from './option-collector.js';
-import { watchShoppingResponses, readShoppingProduct } from './global-shopping.js';
+import { watchShoppingResponses, readShoppingProduct, rewriteGlobalShoppingUrl, validGlobalShoppingDevHost } from './global-shopping.js';
 import { collectEvidence } from './ai.js';
 import { normalizeNaverProductData } from './option-sources.js';
 import { applyOptionFallback } from './option-fallback.js';
@@ -51,7 +51,8 @@ function parsePrice(value) {
     return Number.isFinite(number) && number > 0 ? Number(number.toFixed(4)) : null;
 }
 
-export function createAnalyzer({ chromium, ai }) {
+export function createAnalyzer({ chromium, ai, globalShoppingLocal = false, globalShoppingDevHost = '' }) {
+    const devHost = validGlobalShoppingDevHost(globalShoppingDevHost);
     return async function analyze(rawUrl, signal, config) {
         const jobAi = ai.withConfig(config);
         await assertPublicUrl(rawUrl);
@@ -67,15 +68,22 @@ export function createAnalyzer({ chromium, ai }) {
             const page = await context.newPage();
             const naverAccess = watchNaverAccess(page, rawUrl);
             const optionResponses = watchOptionResponses(page, rawUrl);
-            const shoppingResponses = watchShoppingResponses(page);
+            const shoppingResponses = watchShoppingResponses(page, { devHost });
             page.setDefaultTimeout(8000);
             await page.route('**/*', async (route) => {
                 try {
                     const requestUrl = new URL(route.request().url());
                     if (!['http:', 'https:'].includes(requestUrl.protocol)) return route.abort('blockedbyclient');
-                    if (requestUrl.hostname.endsWith('.shiptao.kr') && requestUrl.pathname.startsWith('/global_shopping/')) return route.abort('blockedbyclient');
+                    // Storefront pages must not reach development widget hosts unless one is configured.
+                    if (requestUrl.hostname.endsWith('.shiptao.kr') && requestUrl.pathname.startsWith('/global_shopping/')
+                        && requestUrl.hostname !== devHost) return route.abort('blockedbyclient');
                     await assertPublicUrl(requestUrl.href);
                     if (['font', 'media'].includes(route.request().resourceType())) return route.abort('blockedbyclient');
+                    const rewritten = rewriteGlobalShoppingUrl(requestUrl.href, { local: globalShoppingLocal, devHost });
+                    if (rewritten) {
+                        await assertPublicUrl(rewritten);
+                        return route.continue({ url: rewritten });
+                    }
                     return route.continue();
                 } catch { return route.abort('blockedbyclient'); }
             });
