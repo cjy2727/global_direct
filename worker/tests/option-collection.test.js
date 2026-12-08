@@ -1,3 +1,5 @@
+import { collectEvidence } from '../ai.js';
+import { applyOptionFallback } from '../option-fallback.js';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { extractProductOptions, mergeOptionGroups } from '../product-options.js';
@@ -147,6 +149,38 @@ try {
   assert.equal(makeshop[2].values.length, 0);
   assert.equal(makeshop[3].values[0].label, 'Live');
   await page.goto(identity.url);
+
+
+  // Single-select regression: retain observed prices/availability and ignore UI placeholders.
+  await page.setContent('<form name="form1"><select name="optionlist[]" opt_id="5" opt_mix="Y" label="사이즈" require="Y"><option value="">옵션 선택</option><option value="0" price="0">FREE(OSFM)</option><option value="1" price="500" disabled>Sold out</option></select></form>');
+  const single = await collectOptions(page, { sourceHtml: '', identity, responses: { payloads: [], finish: async () => {} } });
+  assert.equal(single.analysis.status, 'complete');
+  assert.equal(single.groups[0].type, 'select');
+  assert.equal(single.groups[0].selectionVerified, true);
+  assert.equal(single.groups[0].combinations[0].priceDelta, 0);
+  assert.equal(single.groups[0].combinations[1].disabled, true);
+  const evidence = await page.evaluate(collectEvidence);
+  assert.equal(evidence.controls[0].name, '사이즈');
+  assert.equal(applyOptionFallback({ optionGroups: single.groups, optionAnalysis: single.analysis }, evidence).optionFallback.fields.length, 0);
+  const partial = applyOptionFallback({
+    optionGroups: [...single.groups, { id: 'missing', name: 'Material', type: 'select', values: [] }],
+    optionAnalysis: { status: 'partial' },
+  }, { controls: [...evidence.controls, { name: '옵션 선택' }] });
+  assert.deepEqual(partial.optionFallback.fields.map(field => field.name), ['Material']);
+  assert.equal(partial.status, 'needs_review');
+  for (const invalid of ['price', 'empty', 'disabled']) {
+    await page.setContent('<form name="form1"><select name="optionlist[]" opt_id="5" opt_mix="Y" label="사이즈" require="Y"><option value="">옵션 선택</option><option value="0" price="0">FREE(OSFM)</option></select></form>');
+    await page.evaluate(kind => {
+      if (kind === 'price') document.querySelector('option[value="0"]').removeAttribute('price');
+      if (kind === 'empty') document.querySelector('option[value="0"]').remove();
+      if (kind === 'disabled') document.querySelector('select').disabled = true;
+    }, invalid);
+    const result = await collectOptions(page, { sourceHtml: '', identity, responses: { payloads: [], finish: async () => {} } });
+    assert.equal(result.analysis.status, 'partial', invalid);
+    assert.equal(applyOptionFallback({ optionGroups: result.groups, optionAnalysis: result.analysis }).optionFallback.fields[0].name, '사이즈');
+  }
+  await page.setContent('<main><select><option value="">옵션 선택</option><option value="a">A</option></select></main>');
+  assert.equal((await page.evaluate(collectEvidence)).controls[0].name, '');
 
   await page.setContent(`<script type="application/json">${JSON.stringify(shopify)}</script>`);
   const complete = await collectOptions(page, { sourceHtml: '', identity, responses: { payloads: [], finish: async () => {} } });

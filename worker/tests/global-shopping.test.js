@@ -102,5 +102,38 @@ try {
     watcher.dispose();
     await context.close();
   }
+
+  {
+    const context = await browser.newContext({ locale: 'en-US' });
+    const page = await context.newPage();
+    const encodedDetail = Buffer.from('<p>Encoded detail only</p><img src="/encoded.jpg">', 'utf8').toString('base64');
+    await page.route('**/*', async route => {
+      const requestUrl = new URL(route.request().url());
+      if (requestUrl.hostname === 'shop.example.test') {
+        return route.fulfill({ contentType: 'text/html', body: '<script src="https://app2.malltail.com/global_shopping/js/script-min.js"></script>' });
+      }
+      if (requestUrl.pathname.endsWith('script-min.js')) {
+        return route.fulfill({ contentType: 'application/javascript', body: `
+          window.__MT__ = { scriptHost:'app2.malltail.com', UID:'123', isRequestInProgress:false,
+            detectedUIDExtend(){},
+            fetchProduct(){ return fetch('https://app2.malltail.com/global_shopping/api.php?a=product&uid=123&_=makeshop&page='+encodeURIComponent(location.href)).then(r=>r.json()); } };
+        ` });
+      }
+      if (requestUrl.pathname.endsWith('api.php')) {
+        return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
+          body: JSON.stringify({ status: 'success', data: [{ ...product, product_content: encodedDetail }] }) });
+      }
+      throw new Error(`Unexpected fixture request: ${requestUrl.origin}`);
+    });
+
+    const watcher = watchShoppingResponses(page);
+    await page.goto(url);
+    const result = await readShoppingProduct(page, watcher, url, { timeout: 1800 });
+    assert.equal(result.description, 'Encoded detail only');
+    assert.deepEqual(result.content.blocks, [{ type: 'text', text: 'Encoded detail only' }, { type: 'image', url: 'https://shop.example.test/encoded.jpg' }]);
+    watcher.dispose();
+    await context.close();
+  }
+
   console.log('PASS: browser API capture, consent/reload, exact UID, production hosts, no DOM enrichment, delayed additions, bounded addition timeout, failure/absent fallback (synthetic fixtures).');
 } finally { await browser.close(); }

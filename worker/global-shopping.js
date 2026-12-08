@@ -3,6 +3,22 @@ import { applyOptionFallback } from './option-fallback.js';
 
 const isAdditionalProduct = item => item && ['add', 'addition'].includes(item.opt_type) && typeof item.product_name === 'string';
 
+const htmlLike = value => /<[a-z!/][^>]*>/i.test(value);
+const decodeProductContent = value => {
+  if (typeof value !== 'string') return '';
+  if (!value.trim()) return '';
+  if (htmlLike(value)) return value;
+
+  const compact = value.replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/=]+$/.test(compact) || compact.length % 4 !== 0) return value;
+
+  try {
+    const decoded = Buffer.from(compact, 'base64').toString('utf8');
+    if (decoded && !/\u0000/.test(decoded) && htmlLike(decoded.trim())) return decoded;
+  } catch {}
+  return value;
+};
+
 /** Only the existing production widget's own product requests are observed. */
 const hostList = ['app.malltail.com', 'app2.malltail.com'];
 const hosts = new Set(hostList);
@@ -225,19 +241,21 @@ export function normalizeShoppingProduct(candidate, sourceUrl, finalUrl) {
   const groups = normalized.groups;
   const partial = normalized.status === 'partial';
   const price = number(p.sellprice);
+  const productContent = decodeProductContent(p.product_content);
   const soldout = !!p.soldout && p.soldout !== 'N' || p.sell_accept === 'N' || p.display === 'N'
     || number(p.quantity) !== null && number(p.quantity) <= 0;
-  const additionalProducts = candidate.products.slice(1).filter(isAdditionalProduct).map(item => ({
-    ...applyOptionFallback(normalizeShoppingProduct({ ...candidate, products: [item] }, sourceUrl, finalUrl)),
-    uid: String(item.uid), required: item.required === 'Y',
-  }));
+  const additionalProducts = candidate.products.slice(1).filter(isAdditionalProduct).map(item => {
+    const normalizedAdditional = applyOptionFallback(normalizeShoppingProduct({ ...candidate, products: [item] }, sourceUrl, finalUrl));
+    const { productContent, ...rest } = normalizedAdditional;
+    return { ...rest, uid: String(item.uid), required: item.required === 'Y' };
+  });
   const additionTitle = p.opt_type === 'addition' ? groups.map(group => group.name).filter(Boolean).join(' / ') : '';
   return { title: additionTitle || p.product_name, price, currency: 'KRW', additionalProducts,
     images: [...new Set([p.maximage, p.minimage, p.tinyimage].filter(Boolean).map(absolute).filter(Boolean))],
     description: '', content: { blocks: [] },
     // Preserve the exact API detail HTML and all stock/basic-option data for callers.
-    productContent: typeof p.product_content === 'string' ? p.product_content : '',
-    contentAnalysis: { status: p.product_content ? 'provided' : 'none', source: 'global_shopping' },
+    productContent,
+    contentAnalysis: { status: productContent ? 'provided' : 'none', source: 'global_shopping' },
     optionGroups: groups, optionAnalysis: { status: partial ? 'partial' : groups.length ? 'complete' : 'none', source: 'global_shopping' },
     availability: soldout ? 'OutOfStock' : p.sell_accept === 'Y' ? 'InStock' : '',
     sourceUrl, finalUrl, canonicalUrl: finalUrl, source: 'global_shopping',

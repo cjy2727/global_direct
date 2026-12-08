@@ -199,7 +199,26 @@ export async function collectOptions(page, { sourceHtml, identity, responses }) 
     const budget = groups.some((group) => group.sourceOptionId) ? 30000 : 8000;
     const explored = await exploreSelectOptions(page, groups, { budget });
     groups = explored.groups;
-    // DOM만으로는 숨겨진 필드나 늦은 응답의 부재를 증명할 수 없어 확인 필요로 둔다.
+    // A stable single native select has no cross-group combinations to discover.
+    // Require explicit prices; missing prices must never become zero.
+    if (groups.length === 1 && groups[0].type === 'select' && groups[0].control === 'select'
+      && groups[0].source === 'dom' && !groups[0].unavailable && !groups[0].pendingSelection
+      && groups[0].values.length && groups[0].values.every(value =>
+        typeof value.priceDelta === 'number' && Number.isFinite(value.priceDelta)
+        && typeof value.disabled === 'boolean')) {
+      const stable = await waitForOptions(page);
+      if (JSON.stringify(stable) === JSON.stringify(groups)) {
+        const group = groups[0];
+        group.selectionVerified = true;
+        group.combinationGroupIds = [group.id];
+        group.combinations = group.values.map(value => ({
+          values: { [group.id]: value.id }, priceDelta: value.priceDelta, disabled: value.disabled,
+        }));
+        group.combinationsComplete = true;
+        complete = true;
+      }
+    }
+    // Other DOM-only results remain partial without verified coverage.
   }
   const noOptions = !groups.length && best?.noOptions === true;
   const status = noOptions ? 'none' : complete ? 'complete' : groups.length ? 'partial' : 'unresolved';

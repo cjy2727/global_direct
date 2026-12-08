@@ -19,8 +19,17 @@ export function collectEvidence() {
   const images = [...new Set([...area.querySelectorAll('img')].map(n => {
     try { const u = new URL(n.getAttribute('data-src') || n.getAttribute('src'), location.href); return /^https?:$/.test(u.protocol) && !u.username && !u.password ? u.href : ''; } catch { return ''; }
   }).filter(Boolean))].slice(0, 40);
+  const optionName = n => {
+    const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+    const label = n.labels?.[0]?.cloneNode(true);
+    label?.querySelectorAll('select,input,textarea,button').forEach(node => node.remove());
+    const placeholder = clean(n.querySelector('option[value=""]')?.textContent);
+    const generic = /^(?:[-*\s]+|옵션\s*선택|선택(?:하세요|해\s*주세요)?[.!…]*|choose(?:\s+an?\s+option)?|select(?:\s+an?\s+option)?)$/i.test(placeholder);
+    return clean(n.getAttribute('optiontitle') || n.getAttribute('label')
+      || n.getAttribute('aria-label') || label?.textContent || (generic ? '' : placeholder));
+  };
   const controls = [...area.querySelectorAll('select,[role="listbox"],[role="radiogroup"],input[optiontype]')].slice(0, 40).map(n => ({
-    name: redact(n.getAttribute('optiontitle') || n.getAttribute('aria-label') || n.labels?.[0]?.textContent || n.querySelector('option[value=""]')?.textContent || '').slice(0, 200),
+    name: redact(optionName(n)).slice(0, 200),
     choices: [...n.querySelectorAll('option,[role="option"],[role="radio"]')].slice(0, 80).map(o => redact(o.textContent).trim().slice(0, 200)),
   }));
   return { text, images, controls };
