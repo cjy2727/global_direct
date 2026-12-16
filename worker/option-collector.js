@@ -146,14 +146,88 @@ async function expandNaverOptionMenus(page) {
   } finally { await page.unroute('**/*', guard); }
 }
 
+/** 29CM은 옵션 목록이 Next.js 스트리밍 데이터 뒤쪽 조각에 늦게 들어올 수 있어, 읽기 전에 잠시 기다린다. */
+async function waitFor29cmOptions(page) {
+  let host = '';
+  try { host = new URL(page.url()).hostname; } catch { return; }
+  if (!/(^|\.)29cm\.co\.kr$/i.test(host)) return;
+  // 옵션 목록(optionItemValue) 또는 옵션 없는 상품 표시(useOption:false)가 들어오면 바로 진행한다.
+  // 끝내 들어오지 않아도 실패로 처리하지 않고 기존 수집을 계속한다.
+  await page.waitForFunction(() => {
+    const stream = (window.__next_f || []).map(entry => entry?.[1]).filter(chunk => typeof chunk === 'string').join('');
+    return stream.includes('"optionItemValue"') || stream.includes('"useOption":false');
+  }, null, { timeout: 4000, polling: 200 }).catch(() => {});
+}
+
+/** 29CM: 스트리밍 데이터에 옵션이 없을 때 화면의 옵션 버튼을 펼쳐 선택지만 읽는다. 선택하지 않는다. */
+async function read29cmOptionButtons(page) {
+  const guard = route => {
+    const request = route.request();
+    return !['GET', 'HEAD'].includes(request.method()) || request.isNavigationRequest() ? route.abort() : route.fallback();
+  };
+  await page.route('**/*', guard);
+  try {
+    // 펼치면 DOM이 바뀌므로 누르기 전에 트리거 목록을 고정한다.
+    const triggers = (await page.locator('main button')
+      .filter({ hasText: /^\s*(?:사이즈|SIZE|색상|컬러|COLOR|옵션|OPTION)\s*$/i }).elementHandles()).slice(0, 5);
+    const groups = [];
+    for (const trigger of triggers) {
+      if (!await trigger.isVisible().catch(() => false) || await trigger.isDisabled().catch(() => true)) continue;
+      const name = (await trigger.innerText().catch(() => '')).trim();
+      await trigger.click({ timeout: 1000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      // 같은 부모 안의 목록 버튼만 읽고, 머리글(트리거와 같은 텍스트)은 제외한다.
+      const values = await trigger.evaluate(node => [...(node.parentElement?.querySelectorAll('li button') || [])]
+        .map(button => ({ label: button.innerText.replace(/\s+/g, ' ').trim().slice(0, 200), disabled: button.disabled
+          || /품절|sold\s*out/i.test(button.innerText) }))
+        .filter(value => value.label && value.label !== node.innerText.trim()).slice(0, 200)).catch(() => []);
+      await page.keyboard.press('Escape').catch(() => {});
+      if (!name || !values.length) continue;
+      groups.push({ id: `option-29cm-${name}`, name, type: 'select', required: true, inputType: 'text', placeholder: '',
+        values: values.map(value => ({ id: value.label, label: value.label, priceDelta: null, disabled: value.disabled })),
+        priceDelta: null, isCombination: false, source: 'dom', control: 'select', sourceId: '', sourceName: name,
+        sourceOptionId: '', unavailable: false });
+    }
+    return groups;
+  } finally { await page.unroute('**/*', guard); }
+}
+
 export async function collectOptions(page, { sourceHtml, identity, responses }) {
   await expandNaverOptionMenus(page);
+  await waitFor29cmOptions(page);
   const live = await page.evaluate(extractProductOptions, {});
   const original = sourceHtml ? await page.evaluate(extractProductOptions, { html: sourceHtml }) : [];
   // 원본 HTML은 라이브에서 사라진 필드만 보완한다. 오래된 선택값/재고로 덮어쓰지 않는다.
   let groups = mergeOptionGroups(live, original.filter((item) => !live.some((other) => other.id === item.id)));
   const embedded = await page.evaluate(() => {
     const data = [];
+    // 29CM: Next.js 스트리밍(RSC) 데이터가 "$6d" 같은 행 참조로 나뉘어 있고 옵션 목록에 상품 식별자가 없다.
+    // URL의 상품 번호(itemNo)와 같은 상품 행이 있을 때만 그 상품의 옵션 목록을 읽는다.
+    const itemNo = /(^|\.)29cm\.co\.kr$/i.test(location.hostname) && location.pathname.match(/^\/products\/(\d+)/)?.[1];
+    if (itemNo) {
+      const rows = new Map();
+      // 한 행이 여러 스트리밍 조각에 걸쳐 나뉠 수 있으므로 조각을 이어 붙인 뒤 줄 단위로 나눈다.
+      const stream = (window.__next_f || []).slice(0, 400).map(entry => entry?.[1])
+        .filter(chunk => typeof chunk === 'string').join('').slice(0, 4 * 1024 * 1024);
+      for (const line of stream.split('\n')) {
+        const match = rows.size < 5000 && line.match(/^([0-9a-f]{1,6}):([[{].*)$/);
+        if (match) try { rows.set(match[1], JSON.parse(match[2])); } catch {}
+      }
+      const resolve = value => typeof value === 'string' && /^\$[0-9a-f]+$/.test(value) ? rows.get(value.slice(1)) : value;
+      const values = [...rows.values()].filter(row => row && typeof row === 'object' && !Array.isArray(row));
+      const current = values.some(row => String(row.itemNo) === itemNo && 'useOption' in row);
+      const holder = current && values.find(row => 'relationItems' in row && 'options' in row);
+      const list = holder ? resolve(holder.options) : null;
+      const groups = new Map();
+      for (const item of (Array.isArray(list) ? list : []).slice(0, 500).map(resolve)) {
+        const label = item && item.isVisible !== false && String(item.optionItemValue ?? '').trim();
+        if (!label) continue;
+        const name = String(item.optionItemName || '옵션').trim();
+        if (!groups.has(name)) groups.set(name, []);
+        groups.get(name).push({ id: String(item.optionId ?? label), name: label, available: item.isSoldOut !== true });
+      }
+      if (groups.size) data.push({ url: location.href, options: [...groups].map(([name, choices]) => ({ name, values: choices })) });
+    }
     for (const script of document.querySelectorAll('script[type="application/json"], script[type="application/ld+json"]')) {
       if (script.textContent.length > 1024 * 1024 || data.length >= 25) continue;
       try { data.push(JSON.parse(script.textContent)); } catch {}
@@ -185,6 +259,12 @@ export async function collectOptions(page, { sourceHtml, identity, responses }) 
   });
   await responses.finish();
   const structured = normalizeOptionData([...embedded, ...responses.payloads], identity);
+  // 29CM은 첫 접속 등에서 스트리밍 데이터에 상품·옵션이 빠질 수 있다.
+  // 구조화 옵션과 DOM 옵션이 모두 없으면 화면의 옵션 버튼을 펼쳐 보완한다.
+  if (!groups.length && !structured.some((item) => item.groups.length)
+    && /(^|\.)29cm\.co\.kr$/i.test((() => { try { return new URL(page.url()).hostname; } catch { return ''; } })())) {
+    groups = await read29cmOptionButtons(page);
+  }
   // 완전한 조합표를 우선하고, 같은 수준이면 더 많은 변형을 가진 응답을 사용한다.
   structured.sort((a, b) => Number(!!b.groups[0]?.combinationsComplete) - Number(!!a.groups[0]?.combinationsComplete)
     || (b.groups[0]?.combinations?.length || 0) - (a.groups[0]?.combinations?.length || 0));

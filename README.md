@@ -130,7 +130,7 @@ CORS는 브라우저 접근 제어이며 API 인증 기능은 아닙니다. 비�
 
 AI 사용량은 `analysis-state` 볼륨에 보존합니다. 손상되거나 저장할 수 없으면 AI를 생략합니다. 대기열·캐시·작업·분당 카운터는 단일 프로세스 메모리이며 재시작하면 초기화됩니다. 여러 복제본 동시 운영은 지원하지 않습니다. IP는 PHP의 `REMOTE_ADDR`, 사용자 식별은 서버 인증의 `REMOTE_USER`만 사용하며 요청 본문의 사용자 ID는 신뢰하지 않습니다. 프록시의 실제 IP 설정은 운영 환경에 맞춰 구성해야 합니다.
 
-공개 홈페이지는 다음 비동기 계약을 사용합니다.
+공개 홈페이지 연동의 목표 계약은 다음 비동기 API입니다. 현재는 임시로 브라우저가 동기 `/api/products/analyze`를 호출합니다([현재 홈페이지 연동](docs/ARCHITECTURE.md#현재-홈페이지-연동-임시) 참고).
 
     POST /api/products/jobs
     {"url":"https://shop.example.com/product/123"}

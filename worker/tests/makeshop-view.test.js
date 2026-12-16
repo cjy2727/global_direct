@@ -14,7 +14,8 @@ const url = 'https://shop.example.test/shop/shopdetail.html?branduid=123';
 // The controller passes $exchangeRate; KRW products use 1.
 const render = (product, loggedIn = false) => {
   const data = Buffer.from(JSON.stringify(product)).toString('base64');
-  const php = `define('ORDERS_SSL_PATH','https://orders.example.test');$_SESSION=array('Auth'=>array('Member'=>array('user_id'=>'${loggedIn ? 'fixture-user' : ''}')));$product=json_decode(base64_decode("${data}"),true);$submittedUrl="";$exchangeRate=1;eval("?>".file_get_contents(getenv("REQUEST_AI_TEMPLATE")));`;
+  // 실제 delivery 로그인 세션처럼 id와 user_id를 모두 넣는다.
+  const php = `define('ORDERS_SSL_PATH','https://orders.example.test');$_SESSION=array('Auth'=>array('Member'=>array('id'=>'${loggedIn ? '1' : ''}','user_id'=>'${loggedIn ? 'fixture-user' : ''}')));$product=json_decode(base64_decode("${data}"),true);$submittedUrl="";$exchangeRate=1;eval("?>".file_get_contents(getenv("REQUEST_AI_TEMPLATE")));`;
   const result = spawnSync('php', ['-r', php], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, '', result.stderr);

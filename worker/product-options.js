@@ -5,6 +5,8 @@ export function extractProductOptions({ html = null } = {}) {
   const scope = '[data-product-options], .product-options, .product-form, product-form, variant-selects, variant-radios, .variations, form[action*="/cart/add"], form[name="form1"], [itemtype$="/Product"], [data-product-id], .product-detail, .product-info, .item-detail, #product, #goods_view, main, [role="main"]';
   const excluded = 'nav, header, footer, .reviews, .recommendations, [class*="recommend"], [class*="related"], [data-product-recommendations]';
   const explicit = '[name="optionlist[]"][opt_id]';
+  // 카페24는 버튼형 옵션 UI 뒤에 option_title/option_type 속성을 가진 표준 select를 숨겨 두고 선택지를 모두 담는다.
+  const cafe24 = 'select[option_title][option_type]';
   const groups = [];
   const seen = new Map();
   const isRakuten = /(^|\.)rakuten\.co\.jp$/i.test(location.hostname);
@@ -17,14 +19,14 @@ export function extractProductOptions({ html = null } = {}) {
     copy.querySelectorAll('select, input, textarea, button').forEach((node) => node.remove());
     return clean(copy.textContent);
   };
-  const nameOf = (control) => clean((isBlogpayOption(control) ? control.getAttribute('optionTitle') : '') || control.getAttribute('label') || labelText(control.labels?.[0])
+  const nameOf = (control) => clean((isBlogpayOption(control) ? control.getAttribute('optionTitle') : '') || control.getAttribute('option_title') || control.getAttribute('label') || labelText(control.labels?.[0])
     || control.getAttribute('aria-label') || root.getElementById?.(control.getAttribute('aria-labelledby'))?.textContent
     || control.closest('fieldset')?.querySelector('legend')?.textContent
     || control.closest('dl')?.querySelector('dt')?.textContent
     || control.closest('tr')?.querySelector('th, .label')?.textContent || control.name);
-  const eligible = (control) => !control.closest(excluded) && (control.matches(explicit) || isBlogpayOption(control)
+  const eligible = (control) => !control.closest(excluded) && (control.matches(explicit) || control.matches(cafe24) || isBlogpayOption(control)
     || control.closest(scope) || control.matches('select[itemprop="color"], select[itemprop="size"]')
-    || /^(?:options?\[|attribute_|radioGroup-|color$|colour$|size$)/i.test(control.name || control.id || ''));
+    || /^(?:options?\[|attribute_|radioGroup-|color$|colour$|size$|opt(?:ion)?[_-]?(?:idx|id|no)?\d*$)/i.test(control.name || control.id || ''));
   const add = (control, type, sourceId, name, choices = []) => {
     if (!name || /(?:language|locale|currency|quantity|country|sort|payment|shipping|언어|수량|배송|결제)/i.test(name)) return;
     const id = `option-${sourceId || name}`;
@@ -58,10 +60,13 @@ export function extractProductOptions({ html = null } = {}) {
     if (!eligible(control) || control.type === 'hidden') continue;
     // Shopify 상품 폼의 id 필드는 색상/크기가 아니라 최종 변형 ID이다.
     if (control.matches('select[name="id"]') && control.closest('form[action*="/cart/add"], product-form')) continue;
-    const name = nameOf(control);
+    const rawName = nameOf(control);
+    // 이름표가 없어 optionidx0 같은 필드명만 남으면 '옵션'으로 표시한다.
+    const name = /^opt(?:ion)?[_-]?(?:idx|id|no)?\d*$/i.test(rawName) ? '옵션' : rawName;
     const sourceId = clean(control.getAttribute('opt_id') || (control.type === 'radio' ? control.name : control.id || control.name) || name);
     if (control.tagName === 'SELECT') {
-      const values = [...control.options].filter((option) => option.value !== '' && !/^(?:\*+|[-–]+|옵션\s*선택|선택해|choose\b|select\b|選択)/i.test(clean(option.textContent))).slice(0, 200).map((option) => ({
+      // 카페24의 '*'(선택 안내)·'**'(구분선) 값은 선택지가 아니다.
+      const values = [...control.options].filter((option) => option.value !== '' && !/^\*+$/.test(option.value) && !/^(?:\*+|[-–]+|옵션\s*선택|선택해|choose\b|select\b|選択)/i.test(clean(option.textContent))).slice(0, 200).map((option) => ({
         id: String(option.value), label: clean(isBlogpayOption(control) ? option.getAttribute('title') || option.textContent : option.textContent),
         priceDelta: number(option.getAttribute('data-price-delta') ?? option.getAttribute('price')),
         disabled: option.disabled || /품절|sold\s*out|out of stock|売り切れ|在庫なし/i.test(option.textContent),

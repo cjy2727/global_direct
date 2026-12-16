@@ -177,7 +177,9 @@ try {
     }, invalid);
     const result = await collectOptions(page, { sourceHtml: '', identity, responses: { payloads: [], finish: async () => {} } });
     assert.equal(result.analysis.status, 'partial', invalid);
-    assert.equal(applyOptionFallback({ optionGroups: result.groups, optionAnalysis: result.analysis }).optionFallback.fields[0].name, '사이즈');
+    // 추가금만 미확인인 독립 선택지는 보존하고, 값이 없거나 비활성인 경우만 직접 입력으로 대체한다.
+    const fields = applyOptionFallback({ optionGroups: result.groups, optionAnalysis: result.analysis }).optionFallback.fields;
+    assert.deepEqual(fields.map(field => field.name), invalid === 'price' ? [] : ['사이즈'], invalid);
   }
   await page.setContent('<main><select><option value="">옵션 선택</option><option value="a">A</option></select></main>');
   assert.equal((await page.evaluate(collectEvidence)).controls[0].name, '');
@@ -205,6 +207,33 @@ try {
   assert.equal(naver.groups[1].required, false);
   assert.equal(naver.groups[1].values[0].label, 'Cheese');
   assert.equal(naver.groups[1].values[0].priceDelta, 4900);
+  // 29CM: RSC 행 참조를 풀어 현재 상품 번호와 일치할 때만 옵션 목록을 읽는다.
+  await page.route('https://www.29cm.co.kr/**', route => route.fulfill({ contentType: 'text/html', body: '<main></main>' }));
+  await page.goto('https://www.29cm.co.kr/products/123');
+  const rsc = itemNo => [
+    `43:{"itemNo":${itemNo},"itemName":"Fixture jacket","useOption":true}`,
+    '6d:{"relationItems":"$6e","options":"$6f"}', '6e:[]', '6f:["$70","$71","$72"]',
+    '70:{"optionId":1,"isSoldOut":false,"isVisible":true,"optionItemName":"사이즈","optionItemValue":"1 SIZE"}',
+    '71:{"optionId":2,"isSoldOut":true,"isVisible":true,"optionItemName":"사이즈","optionItemValue":"2 SIZE"}',
+    '72:{"optionId":3,"isSoldOut":false,"isVisible":false,"optionItemName":"사이즈","optionItemValue":"HIDDEN"}',
+  ].join('\n') + '\n';
+  const collect29 = () => collectOptions(page, { sourceHtml: '', identity: { ...identity, url: page.url() }, responses: { payloads: [], finish: async () => {} } });
+  // 한 행이 두 조각에 걸친 경우도 읽어야 한다.
+  await page.evaluate(chunk => { const cut = chunk.indexOf('"optionItemValue":"1 SIZE"'); self.__next_f = [[1, chunk.slice(0, cut)], [1, chunk.slice(cut)]]; }, rsc(123));
+  assert.deepEqual((await collect29()).groups.map(g => [g.name, g.values.map(v => [v.label, v.disabled])]),
+    [['사이즈', [['1 SIZE', false], ['2 SIZE', true]]]]);
+  await page.evaluate(chunk => { self.__next_f = [[1, chunk]]; }, rsc(999));
+  assert.equal((await collect29()).groups.length, 0);
+  // 스트리밍 데이터가 없으면 옵션 버튼을 펼쳐 읽는다(머리글 제외, 비활성은 품절로 표시).
+  await page.setContent('<main><div><button type="button" id="size">사이즈</button></div></main>');
+  await page.evaluate(() => {
+    self.__next_f = [];
+    document.getElementById('size').onclick = function () {
+      this.parentElement.insertAdjacentHTML('beforeend', '<ul><li><button disabled>사이즈</button></li><li><button>1 SIZE</button></li><li><button disabled>2 SIZE</button></li></ul>');
+    };
+  });
+  assert.deepEqual((await collect29()).groups.map(g => [g.name, g.values.map(v => [v.label, v.disabled])]),
+    [['사이즈', [['1 SIZE', false], ['2 SIZE', true]]]]);
   await page.goto(identity.url);
   const watcher = watchOptionResponses(page, identity.url);
   await page.route('**/products/shirt.json', (route) => route.fulfill({ json: shopify }));

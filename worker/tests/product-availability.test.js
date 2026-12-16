@@ -26,6 +26,20 @@ try {
   assert.equal((await page.evaluate(collectProductEvidence, genericInput)).identified, false);
   await page.setContent(generic.replace('<h1>Fixture product</h1>', '<h1>Store home</h1>'));
   assert.equal((await page.evaluate(collectProductEvidence, genericInput)).identified, false);
+  // 자체 개발 몰: og:title이 사이트 공통 제목이어도 h2 상품명이 문서 제목에 포함되면 인정한다.
+  const ownMall = { ...valid, title: '스트랩 샌들힐 (4cm)' };
+  await page.goto('https://fixture.test/view?id=123');
+  await page.setContent('<title>[브랜드]스트랩 샌들힐 (4cm)</title><meta property="og:type" content="website"><meta property="og:title" content="[STORE]"><meta property="og:site_name" content="STORE"><h1>STORE</h1><h2 class="product">스트랩 샌들힐 (4cm)</h2>');
+  assert.equal((await page.evaluate(collectProductEvidence, { sourceUrl: 'https://fixture.test/view?id=123', collectedProduct: ownMall })).identified, true);
+  assert.equal((await page.evaluate(collectProductEvidence, { sourceUrl: 'https://fixture.test/view?id=123', collectedProduct: { ...ownMall, price: null, optionGroups: [] } })).identified, false);
+  assert.equal((await page.evaluate(collectProductEvidence, { sourceUrl: 'https://fixture.test/view?id=123', collectedProduct: { ...ownMall, title: 'STORE' } })).identified, false);
+  // 공유 링크처럼 모르는 쿼리가 붙어도, 현재 주소가 같고 og:url 경로가 같으면 인정한다.
+  await page.goto('https://fixture.test/item/77?share=abc');
+  await page.setContent('<title>[브랜드]스트랩 샌들힐 (4cm)</title><meta property="og:url" content="https://fixture.test/item/77"><meta property="og:title" content="[STORE]"><h1>STORE</h1><h2>스트랩 샌들힐 (4cm)</h2>');
+  assert.equal((await page.evaluate(collectProductEvidence, { sourceUrl: 'https://fixture.test/item/77?share=abc', collectedProduct: ownMall })).identified, true);
+  // 다른 상품 경로의 og:url이면 거부한다.
+  await page.setContent('<title>[브랜드]스트랩 샌들힐 (4cm)</title><meta property="og:url" content="https://fixture.test/item/78"><h2>스트랩 샌들힐 (4cm)</h2>');
+  assert.equal((await page.evaluate(collectProductEvidence, { sourceUrl: 'https://fixture.test/item/77?share=abc', collectedProduct: ownMall })).identified, false);
   await page.unroute('https://fixture.test/**');
   for (const [html, identified] of [
     ['<title>Store home</title><meta property="og:image" content="/logo.jpg"><h1>Store</h1><div class="recommend"><p>Recommended product 19,000원</p><img src="/recommend.jpg"></div>', false],

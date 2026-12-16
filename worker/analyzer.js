@@ -183,7 +183,15 @@ export function createAnalyzer({ chromium, ai, globalShoppingLocal = false, glob
                     const hostname = location.hostname.toLowerCase();
                     const isBlogpay = hostname.endsWith('.shop.blogpay.co.kr');
                     const isRakuten = hostname === 'rakuten.co.jp' || hostname.endsWith('.rakuten.co.jp');
-                    const explicitTitle = text(product.name) || text(meta('meta[property="og:title"]')) || text(document.querySelector('h1')?.textContent);
+                    const ogTitle = text(meta('meta[property="og:title"]'));
+                    const documentTitle = text(document.title);
+                    // og:title이 문서 제목에 들어 있지 않으면 사이트 공통 제목("[W CONCEPT]" 등)으로 보고,
+                    // 문서 제목에 포함된 h1~h3 중 가장 긴 텍스트를 상품명으로 쓴다.
+                    const headingTitle = ogTitle && !documentTitle.includes(ogTitle) ? [...document.querySelectorAll('h1,h2,h3')]
+                        .filter(node => !node.closest('nav,header,footer,[class*="recommend" i],[class*="related" i]'))
+                        .map(node => text(node.textContent)).filter(value => value.length >= 4 && documentTitle.includes(value))
+                        .sort((a, b) => b.length - a.length)[0] || '' : '';
+                    const explicitTitle = text(product.name) || headingTitle || ogTitle || text(document.querySelector('h1')?.textContent);
                     const title = explicitTitle || text(document.title);
                     const priceValues = [
                         isBlogpay ? document.querySelector('#goodPrice')?.value : null,

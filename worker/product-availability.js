@@ -35,7 +35,21 @@ export function collectProductEvidence({ structuredProduct = {}, collectedProduc
   const dataMatched = samePage(sourceUrl, location.href) && ogUrl && samePage(sourceUrl, ogUrl)
     && titleMatched && imageMatched && (Number.isFinite(collectedProduct.price)
       || collectedProduct.optionGroups?.length > 0);
-  return { identified: Boolean(structuredProduct.name || hasDetails || productMeta || text(heading) && gallery || dataMatched) };
+  // 자체 개발 몰: 상품 메타데이터 없이 h1~h3의 상품명이 문서 제목에 포함된 경우.
+  // 요청 URL에 머물러 있고 가격 또는 옵션이 수집됐을 때만 인정한다(홈·목록 페이지 오인 방지).
+  const documentTitle = normalize(document.title);
+  const siteName = normalize(document.querySelector('meta[property="og:site_name"]')?.content);
+  // 대표 주소(og:url)는 쿼리를 빼는 경우가 많아 경로만 비교한다. 현재 주소는 쿼리까지 요청 URL과 같아야 한다.
+  const samePath = (left, right) => {
+    try { const a = new URL(left, location.href), b = new URL(right, location.href);
+      return a.origin === b.origin && a.pathname.replace(/\/$/, '') === b.pathname.replace(/\/$/, ''); } catch { return false; }
+  };
+  const headingMatched = title.length >= 4 && title !== siteName && documentTitle.includes(title)
+    && [...document.querySelectorAll('h1,h2,h3')].some(node => !node.closest(excluded) && text(node) === title)
+    && samePage(sourceUrl, location.href) && (!ogUrl || samePath(sourceUrl, ogUrl))
+    && (Number.isFinite(collectedProduct.price) || collectedProduct.optionGroups?.length > 0);
+  return { identified: Boolean(structuredProduct.name || hasDetails || productMeta || text(heading) && gallery || dataMatched
+    || headingMatched) };
 }
 
 /** A partial real product remains reviewable; generic page metadata is not a product. */

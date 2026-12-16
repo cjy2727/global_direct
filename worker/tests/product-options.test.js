@@ -20,6 +20,23 @@ try {
   assert.ok(!JSON.stringify(groups).includes('DO_NOT_COLLECT'));
   assert.deepEqual(await page.evaluate(extractProductOptions, { html }), groups);
   console.log('ProductOptions extraction: OK (9 fixture fields)');
+
+  // 카페24: 상품 영역 표시가 없어도 버튼형 옵션 뒤의 숨은 표준 select를 읽는다.
+  await page.setContent('<div class="xans-product-detail"><select id="product_option_id1" name="option1" option_title="사이즈" option_type="T" required="true" class="displaynone"><option value="*">empty</option><option value="**" disabled>-------------------</option><option value="S">S</option><option value="M">M [품절]</option></select></div>');
+  const cafe24 = await page.evaluate(extractProductOptions, {});
+  assert.equal(cafe24.length, 1);
+  assert.equal(cafe24[0].name, '사이즈');
+  assert.equal(cafe24[0].required, true);
+  assert.deepEqual(cafe24[0].values.map((v) => [v.id, v.disabled]), [['S', false], ['M', true]]);
+  console.log('ProductOptions extraction: OK (cafe24 select)');
+
+  // 이름표 없는 optionidx select: 같은 id의 중복 select는 한 그룹으로 합치고 이름은 '옵션'으로 표시한다.
+  await page.setContent('<div><select id="optionidx" name="optionidx0"><option value="00">선택해 주세요.</option><option value="1">블랙_215mm (품절)</option><option value="2">블랙_225mm</option></select><select id="optionidx" name="optionidx1"><option value="00">선택해 주세요.</option><option value="1">블랙_215mm (품절)</option><option value="2">블랙_225mm</option></select></div>');
+  const ownMallOptions = await page.evaluate(extractProductOptions, {});
+  assert.equal(ownMallOptions.length, 1);
+  assert.equal(ownMallOptions[0].name, '옵션');
+  assert.deepEqual(ownMallOptions[0].values.map((v) => [v.label, v.disabled]), [['블랙_215mm (품절)', true], ['블랙_225mm', false]]);
+  console.log('ProductOptions extraction: OK (unlabeled option select)');
 } finally {
   await browser.close();
 }
